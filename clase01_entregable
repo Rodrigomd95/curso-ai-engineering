@@ -1,0 +1,74 @@
+"""
+Ejercicio Clase 1 - Orquestador concurrente de modelos
+Autor: Rodrigo Moreno
+
+Decision de diseno:
+El enunciado pide un timeout de 2 s "a la ejecucion total", pero tambien
+lanzar 10 llamadas de 2 en 2 (eso nunca podria terminar en 2 s).
+Por eso el timeout de 2 s se aplica a CADA llamada: si un modelo tarda
+mas de 2 s, se registra el error y el programa sigue con las demas.
+"""
+
+import asyncio
+import time
+
+T0 = time.perf_counter()  # momento en que arranca el programa
+
+
+def log(mensaje):
+    """Imprime el mensaje con los segundos transcurridos desde el inicio."""
+    print(f"[{time.perf_counter() - T0:5.2f}s] {mensaje}")
+
+
+# --- 1. Las tres llamadas simuladas (con timeout de 2 s cada una) ---
+async def llamar_modelo(nombre, latencia):
+    log(f"{nombre}: empezando...")
+    try:
+        async with asyncio.timeout(2.0):        # si tarda mas de 2 s, se corta
+            await asyncio.sleep(latencia)       # await, NO time.sleep
+            log(f"{nombre}: listo")
+            return f"respuesta de {nombre}"
+    except TimeoutError:
+        log(f"{nombre}: ERROR - tardo mas de 2 s (timeout)")
+        return f"timeout en {nombre}"
+
+
+async def gpt_4_call():
+    return await llamar_modelo("GPT-4", 1)
+
+
+async def claude_3_call():
+    return await llamar_modelo("Claude-3", 1.5)
+
+
+async def local_llama_call():
+    return await llamar_modelo("Local Llama", 3)   # este va a fallar a proposito
+
+
+# --- 2. Llamada con limite de concurrencia (semaforo) ---
+async def llamada_limitada(numero, sem):
+    async with sem:                             # solo pasan 2 a la vez
+        return await llamar_modelo(f"Simulacion {numero}", 1)
+
+
+async def main():
+    # Parte A: las tres llamadas al mismo tiempo, con timeout
+    log("=== Parte A: 3 modelos en paralelo ===")
+    resultados = await asyncio.gather(
+        gpt_4_call(),
+        claude_3_call(),
+        local_llama_call(),
+        return_exceptions=True,                 # un fallo no tumba a los demas
+    )
+    log(f"Resultados: {resultados}")
+
+    # Parte B: 10 simulaciones, maximo 2 a la vez
+    log("=== Parte B: 10 simulaciones con semaforo de 2 ===")
+    sem = asyncio.Semaphore(2)
+    tasks = [llamada_limitada(numero, sem) for numero in range(1, 11)]
+    resultados = await asyncio.gather(*tasks, return_exceptions=True)
+    log(f"Resultados: {resultados}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
